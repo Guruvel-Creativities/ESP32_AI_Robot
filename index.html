@@ -332,11 +332,38 @@
     return res.ok;
   }
 
+  let cmdSeq = 0;
+  let lastBaseDrive = "stop";
+  let returnTimer = null;
+  const TURN_MS = 450; // Match turnDurationMs in .ino
+
   async function sendCommand(action) {
-    const ok = await writeDb("command", action);
-    if (ok) {
+    cmdSeq += 1;
+    const base = FIREBASE_CONFIG.databaseURL.replace(/\/+$/, "");
+    const url = `${base}/rover.json?auth=${encodeURIComponent(idToken)}`;
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: action, seq: cmdSeq })
+    });
+    if (res.status === 401 || res.status === 403) {
+      logoutFirebase();
+      loginStatus.innerText = "Session expired or access denied — sign in again.";
+      return false;
+    }
+    if (!res.ok) return false;
+
+    clearTimeout(returnTimer);
+    if (action === "left" || action === "right") {
+      cmdStatus.innerText = `↪ Pulse ${action.toUpperCase()} -> ${lastBaseDrive.toUpperCase()}`;
+      returnTimer = setTimeout(() => {
+        cmdStatus.innerText = lastBaseDrive === "stop" ? "⏹ Vector Idle" : `▶ Vector: ${lastBaseDrive.toUpperCase()}`;
+      }, TURN_MS);
+    } else {
+      lastBaseDrive = action;
       cmdStatus.innerText = action === "stop" ? "⏹ Vector Idle" : `▶ Vector: ${action.toUpperCase()}`;
     }
+    return true;
   }
 
   async function toggleFlash() {
