@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
   <title>ESP32-CAM Authenticated Rover</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -213,12 +214,14 @@
   // ========== FIREBASE PROJECT DETAILS ==========
   const FIREBASE_CONFIG = {
     apiKey: "AIzaSyCy6-dsqSBqa0buhxX88cHjjM7pV2YAtSs",
-  authDomain: "esp32-ai-robot-c1cec.firebaseapp.com",
-  databaseURL: "https://esp32-ai-robot-c1cec-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "esp32-ai-robot-c1cec",
-  storageBucket: "esp32-ai-robot-c1cec.firebasestorage.app",
-  messagingSenderId: "340721014653",
-  appId: "1:340721014653:web:74668f644d9570915e5e14"
+    authDomain: "esp32-ai-robot-c1cec.firebaseapp.com",
+    databaseURL: "https://esp32-ai-robot-c1cec-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "esp32-ai-robot-c1cec",
+    storageBucket: "esp32-ai-robot-c1cec.firebasestorage.app",
+    messagingSenderId: "340721014653",
+    appId: "1:340721014653:web:74668f644d9570915e5e14",
+    defaultEmail: "",
+    defaultPassword: ""
   };
 
   let idToken = null;
@@ -232,9 +235,11 @@
   const voiceStatus = document.getElementById("voiceStatus");
   const btnVoice = document.getElementById("btnVoice");
 
-  if (!FIREBASE_CONFIG.defaultEmail.includes("yourdomain.com")) {
+  if (FIREBASE_CONFIG.defaultEmail && !FIREBASE_CONFIG.defaultEmail.includes("yourdomain.com")) {
     emailInput.value = FIREBASE_CONFIG.defaultEmail;
-    passInput.value = FIREBASE_CONFIG.defaultPassword;
+    if (FIREBASE_CONFIG.defaultPassword) {
+      passInput.value = FIREBASE_CONFIG.defaultPassword;
+    }
   }
 
   async function signInFirebase() {
@@ -271,14 +276,14 @@
       voiceStatus.innerText = "Sign in first so ?auth= token is included.";
       return false;
     }
-    const base = FIREBASE_CONFIG.databaseUrl.replace(/\/+$/, "");
+    const base = (FIREBASE_CONFIG.databaseURL || FIREBASE_CONFIG.databaseUrl || "").replace(/\/+$/, "");
     const url = `${base}/rover/${subPath}.json?auth=${encodeURIComponent(idToken)}`;
     const res = await fetch(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
-    if (res.status === 401) {
+    if (res.status === 401 || res.status === 403) {
       idToken = null;
       authDot.classList.remove("authed");
       authLabel.innerText = "Token Expired";
