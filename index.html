@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
-  <title>ESP32-CAM Login & Live Rover</title>
+  <title>Service Robot Control Panel</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -18,7 +18,7 @@
       padding: 16px;
     }
     .container {
-      max-width: 480px;
+      max-width: 640px;
       width: 100%;
       background: #181826;
       border-radius: 24px;
@@ -80,11 +80,6 @@
     .util-btn.danger { background: #9f1239; }
     #btnVoice.listening { background: #dc2626; }
     #roverPanel { display: none; }
-    .stream-config {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
     .video-wrapper {
       background: #000;
       border-radius: 16px;
@@ -96,7 +91,7 @@
       display: block;
       width: 100%;
       height: auto;
-      aspect-ratio: 4/3;
+      aspect-ratio: 16/9;
       object-fit: cover;
     }
     .utility-bar {
@@ -191,26 +186,21 @@
 </head>
 <body>
 <div class="container">
-  <h1>⬡ VECTOR DRIVE</h1>
-  <div class="subtitle">Login Gate · Live Stream · Firebase Control</div>
+  <h1>Service Robot Control Panel</h1>
+  <div class="subtitle">Service Robot Control Panel · Live Feed & Firebase Control</div>
 
   <div class="auth-box" id="loginPanel">
     <div class="auth-row">
       <input class="auth-input" id="emailInput" type="email" placeholder="Firebase Email">
       <input class="auth-input" id="passInput" type="password" placeholder="Password">
     </div>
-    <button class="util-btn primary" id="btnLogin">Login to Rover</button>
-    <div class="voice-readout" id="loginStatus" style="margin-bottom:0;">Sign in with Firebase Auth to unlock controls</div>
+    <button class="util-btn primary" id="btnLogin">Login to Service Robot Control Panel</button>
+    <div class="voice-readout" id="loginStatus" style="margin-bottom:0;">Sign in to open Service Robot Control Panel</div>
   </div>
 
   <div id="roverPanel">
-    <div class="stream-config">
-      <input class="auth-input" id="streamInput" type="text" value="http://rover-car.local:81/stream" placeholder="Stream URL (e.g. http://rover-car.local:81/stream)">
-      <button class="util-btn" id="btnLoadStream" style="flex:0 0 auto;padding:9px 12px;">Load Feed</button>
-    </div>
-
     <div class="video-wrapper">
-      <img id="stream" src="" alt="Live Rover Stream">
+      <img id="stream" src="" alt="Service Robot Control Panel Live Feed">
     </div>
 
     <div class="utility-bar">
@@ -220,8 +210,8 @@
     </div>
 
     <div class="status-bar">
-      <span><span class="status-dot"></span>Authorized</span>
-      <span id="cmdStatus">⏹ Vector Idle</span>
+      <span><span class="status-dot"></span>Service Robot Control Panel</span>
+      <span id="cmdStatus">⏹ Idle</span>
     </div>
     <div class="voice-readout" id="voiceStatus">Say: forward, backward, left, right, stop, flash</div>
 
@@ -250,29 +240,41 @@
     projectId: "esp32-ai-robot-c1cec",
     storageBucket: "esp32-ai-robot-c1cec.firebasestorage.app",
     messagingSenderId: "340721014653",
-    appId: "1:340721014653:web:74668f644d9570915e5e14"
+    appId: "1:340721014653:web:74668f644d9570915e5e14",
+    streamHost: "rover-car.local",
+    streamPort: 81
   };
 
   let idToken = null;
   let flashToggle = false;
+  let cmdSeq = 0;
+  let lastBaseDrive = "stop";
+  let returnTimer = null;
+  const TURN_MS = 450;
 
   const loginPanel = document.getElementById("loginPanel");
   const roverPanel = document.getElementById("roverPanel");
   const emailInput = document.getElementById("emailInput");
   const passInput = document.getElementById("passInput");
   const loginStatus = document.getElementById("loginStatus");
-  const streamInput = document.getElementById("streamInput");
   const streamImg = document.getElementById("stream");
   const cmdStatus = document.getElementById("cmdStatus");
   const voiceStatus = document.getElementById("voiceStatus");
   const btnVoice = document.getElementById("btnVoice");
 
+  function getStreamUrl() {
+    const host = (window.location.hostname && window.location.hostname !== "" && !window.location.hostname.endsWith(".github.io"))
+      ? window.location.hostname
+      : FIREBASE_CONFIG.streamHost;
+    return `http://${host}:${FIREBASE_CONFIG.streamPort}/stream`;
+  }
+
   function setLoggedInUI(loggedIn) {
     loginPanel.style.display = loggedIn ? "none" : "grid";
     roverPanel.style.display = loggedIn ? "block" : "none";
-    if (loggedIn && streamInput.value.trim()) {
-      streamImg.src = streamInput.value.trim();
-    } else if (!loggedIn) {
+    if (loggedIn) {
+      streamImg.src = getStreamUrl();
+    } else {
       streamImg.src = "";
     }
   }
@@ -304,6 +306,7 @@
 
   function logoutFirebase() {
     idToken = null;
+    clearTimeout(returnTimer);
     if (isListening && recognition) {
       isListening = false;
       recognition.stop();
@@ -312,17 +315,17 @@
     loginStatus.innerText = "Signed out.";
   }
 
-  async function writeDb(subPath, payload) {
+  async function writeRoverPatch(patchObj) {
     if (!idToken) {
       logoutFirebase();
       return false;
     }
     const base = FIREBASE_CONFIG.databaseURL.replace(/\/+$/, "");
-    const url = `${base}/rover/${subPath}.json?auth=${encodeURIComponent(idToken)}`;
+    const url = `${base}/rover.json?auth=${encodeURIComponent(idToken)}`;
     const res = await fetch(url, {
-      method: "PUT",
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(patchObj)
     });
     if (res.status === 401 || res.status === 403) {
       logoutFirebase();
@@ -332,43 +335,26 @@
     return res.ok;
   }
 
-  let cmdSeq = 0;
-  let lastBaseDrive = "stop";
-  let returnTimer = null;
-  const TURN_MS = 450; // Match turnDurationMs in .ino
-
   async function sendCommand(action) {
     cmdSeq += 1;
-    const base = FIREBASE_CONFIG.databaseURL.replace(/\/+$/, "");
-    const url = `${base}/rover.json?auth=${encodeURIComponent(idToken)}`;
-    const res = await fetch(url, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: action, seq: cmdSeq })
-    });
-    if (res.status === 401 || res.status === 403) {
-      logoutFirebase();
-      loginStatus.innerText = "Session expired or access denied — sign in again.";
-      return false;
-    }
-    if (!res.ok) return false;
+    const ok = await writeRoverPatch({ command: action, seq: cmdSeq });
+    if (!ok) return;
 
     clearTimeout(returnTimer);
     if (action === "left" || action === "right") {
-      cmdStatus.innerText = `↪ Pulse ${action.toUpperCase()} -> ${lastBaseDrive.toUpperCase()}`;
+      cmdStatus.innerText = `↪ ${action.toUpperCase()} -> ${lastBaseDrive.toUpperCase()}`;
       returnTimer = setTimeout(() => {
-        cmdStatus.innerText = lastBaseDrive === "stop" ? "⏹ Vector Idle" : `▶ Vector: ${lastBaseDrive.toUpperCase()}`;
+        cmdStatus.innerText = lastBaseDrive === "stop" ? "⏹ Idle" : `▶ ${lastBaseDrive.toUpperCase()}`;
       }, TURN_MS);
     } else {
       lastBaseDrive = action;
-      cmdStatus.innerText = action === "stop" ? "⏹ Vector Idle" : `▶ Vector: ${action.toUpperCase()}`;
+      cmdStatus.innerText = action === "stop" ? "⏹ Idle" : `▶ ${action.toUpperCase()}`;
     }
-    return true;
   }
 
   async function toggleFlash() {
     flashToggle = !flashToggle;
-    const ok = await writeDb("flash", flashToggle);
+    const ok = await writeRoverPatch({ flash: flashToggle });
     if (ok) {
       voiceStatus.innerText = `Flash -> ${flashToggle ? "ON" : "OFF"}`;
     }
@@ -382,10 +368,6 @@
 
   document.getElementById("btnLogin").addEventListener("click", signInFirebase);
   document.getElementById("btnLogout").addEventListener("click", logoutFirebase);
-  document.getElementById("btnLoadStream").addEventListener("click", () => {
-    const url = streamInput.value.trim();
-    if (url) streamImg.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
-  });
   document.getElementById("btnFlash").addEventListener("click", () => runCommandName("flash"));
   document.querySelectorAll(".vcmd-btn").forEach((btn) => {
     btn.addEventListener("click", () => runCommandName(btn.getAttribute("data-vcmd")));
